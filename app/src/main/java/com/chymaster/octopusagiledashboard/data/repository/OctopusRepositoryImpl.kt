@@ -32,6 +32,7 @@ import com.chymaster.octopusagiledashboard.domain.tariff.SlotGrid
 import com.chymaster.octopusagiledashboard.domain.tariff.SlotSelector
 import com.chymaster.octopusagiledashboard.domain.tariff.TariffRateConverters
 import com.chymaster.octopusagiledashboard.domain.tariff.TariffScheduleResolver
+import com.chymaster.octopusagiledashboard.domain.tariff.TariffSupport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Dispatchers
@@ -732,6 +733,9 @@ class OctopusRepositoryImpl @Inject constructor(
                     .filter { it.direction == "IMPORT" }
                     .filter { it.isPrepay != true }
                     .filter { it.brand == "OCTOPUS_ENERGY" }
+                    // Four-rate EV products have no standard-unit-rates and no
+                    // charging window in the API, so they cannot be compared.
+                    .filterNot { TariffSupport.isFourRateEv(it.code) }
                     .filter { dto ->
                         dto.availableFrom?.let { OffsetDateTime.parse(it).toInstant() <= now } ?: true
                     }
@@ -761,6 +765,9 @@ class OctopusRepositoryImpl @Inject constructor(
         end: Instant
     ): Result<List<AgilePrice>> {
         return withContext(Dispatchers.IO) {
+            TariffSupport.unsupportedReason(productCode, tariffCode)?.let { reason ->
+                return@withContext Result.failure(ApiError.NoDataError(reason))
+            }
             try {
                 val startStr = DateTimeFormatter.ISO_INSTANT.format(start)
                 val endStr = DateTimeFormatter.ISO_INSTANT.format(end)
@@ -883,16 +890,13 @@ class OctopusRepositoryImpl @Inject constructor(
         start: Instant,
         end: Instant
     ): Result<Unit> {
-        // Economy 7 / dual-register tariffs have no standard-unit-rates
-        // endpoint (it returns HTTP 400); they publish day and night rates
-        // separately and the register-switching window is not exposed by the
-        // public API, so they cannot be priced slot by slot yet.
-        if (TariffCodes.isDualRegister(tariffCode)) {
-            return Result.failure(
-                ApiError.NoDataError(
-                    "Economy 7 (dual-register) tariffs are not supported yet"
-                )
-            )
+        // Economy 7 (day/night only) and four-rate EV (day/night/EV peak/EV
+        // off-peak) tariffs do not publish usable standard-unit-rates, and the
+        // register/charging window needed to map them to slots is not in the
+        // public API. Report a clear reason instead of a silent empty series
+        // or the API's HTTP 400.
+        TariffSupport.unsupportedReason(productCode, tariffCode)?.let { reason ->
+            return Result.failure(ApiError.NoDataError(reason))
         }
         return try {
             val intervals = PaymentMethodPreference.keepPreferred(

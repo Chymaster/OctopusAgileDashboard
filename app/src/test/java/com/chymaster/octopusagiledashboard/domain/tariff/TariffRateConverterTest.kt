@@ -104,6 +104,22 @@ class TariffRateConverterTest {
     }
 
     @Test
+    fun `tracker daily blocks price each day separately`() {
+        val tracker = "E-1R-SILVER-23-12-06-L"
+        val rates = listOf(
+            rate(base, base + day, 31.59, tracker),
+            rate(base + day, base + 2 * day, 37.21, tracker)
+        )
+        val slots = convert(rates, base, base + 2 * day, productCode = "SILVER-23-12-06")
+
+        assertEquals(96, slots.size)
+        assertEquals(31.59, slots.first().priceIncVat, 0.001)
+        assertEquals(31.59, slots[47].priceIncVat, 0.001)
+        assertEquals(37.21, slots[48].priceIncVat, 0.001)
+        assertEquals(37.21, slots.last().priceIncVat, 0.001)
+    }
+
+    @Test
     fun `an open ended block is clipped to the window end`() {
         val slots = convert(listOf(rate(base - 30 * day, toMillis = null)), base, base + 8 * slot)
         assertEquals(8, slots.size)

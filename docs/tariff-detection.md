@@ -133,6 +133,18 @@ each day uses the charge of the tariff active at that day's 00:00
 - Tariff Comparison: the baseline is the real history, so the comparison reads
   e.g. "Comparing Agile Octopus → Cosy Octopus vs Flexible Octopus".
 
+## Supported tariff shapes
+
+All of these publish through `standard-unit-rates` and convert to slots:
+
+- **Agile / Agile Outgoing**: one row per half-hour → identity.
+- **Cosy, Go, Flux, Imp/Intelligent Flux, Snug, Intelligent Octopus Go**:
+  multi-hour blocks (a few hours to 21 hours) → expanded.
+- **Octopus Tracker (`SILVER`)**: one block per day → expanded to 48 slots.
+- **Flexible, fixed, prepay, cooperative/London Power single-register**:
+  one open-ended period → expanded to the requested window, after collapsing
+  direct-debit/non-direct-debit duplicates.
+
 ## Not covered
 
 Economy 7 / `2R` two-register tariffs. The public API does **not** serve
@@ -140,9 +152,18 @@ Economy 7 / `2R` two-register tariffs. The public API does **not** serve
 `day-unit-rates` and `night-unit-rates` instead, as open-ended rates with no
 register-switching window. Without that window the app cannot assign the two
 rates to half-hour slots, so a dual-register tariff is detected and reported
-as unsupported ("Economy 7 (dual-register) tariffs are not supported yet")
+as unsupported ("Economy 7/10 (dual-register) tariffs are not supported yet")
 rather than mispriced or shown as a generic server error.
 
-Octopus Go is supported: it publishes its cheap and standard periods through
-`standard-unit-rates`, and the block converter expands them to a full day of
-half-hour slots.
+Four-rate EV tariffs (the `IOG-SMB` family). Their tariff code is
+single-register (`E-1R-…`) but `standard-unit-rates` returns **zero rows**;
+they only publish day, night, EV-peak and EV-off-peak series (also
+open-ended, with no charging window). They are reported as unsupported and
+are filtered out of the comparison picker so they cannot be selected.
+
+Export tariffs (`AGILE-OUTGOING`, `FLUX-EXPORT`, `OUTGOING-*`, `ZERO-EXPORT`)
+and other supply brands (`COOP_ENERGY`, `LONDON_POWER`) are out of scope for
+the import dashboard: tariff detection only uses import meter points and the
+comparison picker only lists `OCTOPUS_ENERGY` import products. If a
+single-register tariff from another brand is detected, it still converts
+through shape detection; a dual-register one is reported unsupported.
