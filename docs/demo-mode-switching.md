@@ -48,7 +48,7 @@ There is no "switch to real mode" command. The mode flips implicitly the moment 
 
 | Cache | What gets wiped |
 |---|---|
-| Agile prices (OctopusRepositoryImpl) | In-memory `MutableStateFlow` + Room `agile_prices` table |
+| Half-hour slot prices (OctopusRepositoryImpl) | In-memory `MutableStateFlow` + Room `slot_prices` table |
 | `ConsumptionCacheStore` | In-memory flow + Room `consumption` table |
 | `StandingChargeCacheStore` | In-memory flow + Room `standing_charge` table |
 

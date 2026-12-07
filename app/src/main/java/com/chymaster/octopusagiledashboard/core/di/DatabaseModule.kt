@@ -4,8 +4,8 @@ import android.content.Context
 import androidx.room.Room
 import com.chymaster.octopusagiledashboard.data.local.OctopusDatabase
 import com.chymaster.octopusagiledashboard.data.local.OctopusMigrations
-import com.chymaster.octopusagiledashboard.data.local.dao.AgilePriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.ConsumptionDao
+import com.chymaster.octopusagiledashboard.data.local.dao.SlotPriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.StandingChargeDao
 import dagger.Module
 import dagger.Provides
@@ -26,14 +26,14 @@ object DatabaseModule {
             OctopusDatabase::class.java,
             "octopus_database"
         )
-            .addMigrations(OctopusMigrations.MIGRATION_2_3)
+            .addMigrations(OctopusMigrations.MIGRATION_2_3, OctopusMigrations.MIGRATION_3_4)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .build()
     }
 
     @Provides
-    fun provideAgilePriceDao(database: OctopusDatabase): AgilePriceDao {
-        return database.agilePriceDao()
+    fun provideSlotPriceDao(database: OctopusDatabase): SlotPriceDao {
+        return database.slotPriceDao()
     }
 
     @Provides

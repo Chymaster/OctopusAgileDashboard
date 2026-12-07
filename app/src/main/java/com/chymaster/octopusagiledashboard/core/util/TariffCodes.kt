@@ -19,8 +19,13 @@ data class ParsedTariffCode(
     /** GSP group letter without the leading underscore, e.g. `L`. */
     val gsp: String,
     /** True for export (`E-1E-…`) tariffs. */
-    val isExport: Boolean
-)
+    val isExport: Boolean,
+    /** Number of meter registers: 1 for most tariffs, 2 for Economy 7. */
+    val registerCount: Int
+) {
+    /** Economy 7-style dual-register tariff (day and night units). */
+    val isDualRegister: Boolean get() = registerCount >= 2
+}
 
 object TariffCodes {
 
@@ -29,22 +34,29 @@ object TariffCodes {
      * GSP group letters skip I and O (A–H, J–N, P), but we accept any letter
      * and let callers validate membership so an unexpected code still parses.
      */
-    private val PATTERN = Regex("""^E-\d+([RE])-(.+)-([A-Z])$""")
+    private val PATTERN = Regex("""^E-(\d+)([RE])-(.+)-([A-Z])$""")
 
     fun parse(tariffCode: String): ParsedTariffCode? {
         val trimmed = tariffCode.trim().uppercase(Locale.ROOT)
         val match = PATTERN.matchEntire(trimmed) ?: return null
-        val direction = match.groupValues[1]
-        val product = match.groupValues[2]
-        val gsp = match.groupValues[3]
-        if (product.isBlank()) return null
+        val registers = match.groupValues[1].toIntOrNull() ?: return null
+        val direction = match.groupValues[2]
+        val product = match.groupValues[3]
+        val gsp = match.groupValues[4]
+        if (product.isBlank() || registers <= 0) return null
         return ParsedTariffCode(
             tariffCode = trimmed,
             productCode = product,
             gsp = gsp,
-            isExport = direction == "E"
+            isExport = direction == "E",
+            registerCount = registers
         )
     }
+
+    /** True for Economy 7 / dual-register tariff codes (`E-2R-…`). */
+    fun isDualRegister(tariffCode: String): Boolean =
+        parse(tariffCode)?.isDualRegister == true
+
 
     /** Builds `E-1R-<product>-<gsp>` (import, single register). */
     fun build(productCode: String, gsp: String): String {

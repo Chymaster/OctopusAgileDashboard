@@ -164,6 +164,31 @@ class TariffScheduleResolverTest {
     }
 
     @Test
+    fun `slot map aligns an off-grid start to the canonical half-hour grid`() {
+        // Home asks for "now - 2h", which is almost never on a slot boundary.
+        // The schedule is clipped from the floored instant, and the map must
+        // use :00/:30 keys so it matches stored slots.
+        val schedule = schedule(agreement("AGILE-24-10-01", date(2026, 1, 1)))
+        val start = dateTime(2026, 1, 15, 12, 17)
+        val end = dateTime(2026, 1, 15, 13, 17)
+        val rangeStart = Instant.ofEpochMilli(
+            SlotGrid.floorToSlot(start.toEpochMilli())
+        )
+        val segments = TariffScheduleResolver.clipToRange(schedule, rangeStart, end)
+        val map = TariffScheduleResolver.buildSlotTariffMap(segments, start, end)
+
+        assertTrue(map.keys.all { SlotGrid.isAligned(it) })
+        assertEquals(
+            listOf(
+                dateTime(2026, 1, 15, 12, 0),
+                dateTime(2026, 1, 15, 12, 30),
+                dateTime(2026, 1, 15, 13, 0)
+            ).map { it.toEpochMilli() },
+            map.keys.sorted()
+        )
+    }
+
+    @Test
     fun `switch instants exclude the range start`() {
         val schedule = schedule(
             agreement("AGILE-24-10-01", date(2026, 1, 1), date(2026, 3, 1)),

@@ -5,12 +5,13 @@ import com.chymaster.octopusagiledashboard.core.util.Constants
 import com.chymaster.octopusagiledashboard.core.util.DemoDataGenerator
 import com.chymaster.octopusagiledashboard.core.util.TariffCodes
 import com.chymaster.octopusagiledashboard.data.local.StandingChargeCacheStore
-import com.chymaster.octopusagiledashboard.data.local.dao.AgilePriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.ConsumptionDao
-import com.chymaster.octopusagiledashboard.data.local.entity.AgilePriceEntity
+import com.chymaster.octopusagiledashboard.data.local.dao.SlotPriceDao
 import com.chymaster.octopusagiledashboard.data.local.entity.ConsumptionEntity
+import com.chymaster.octopusagiledashboard.data.local.entity.SlotPriceEntity
 import com.chymaster.octopusagiledashboard.data.mapper.toDomain
 import com.chymaster.octopusagiledashboard.data.mapper.toEntity
+import com.chymaster.octopusagiledashboard.data.mapper.toSlotEntity
 import com.chymaster.octopusagiledashboard.data.prefs.UserPreferencesRepository
 import com.chymaster.octopusagiledashboard.data.remote.api.OctopusApiService
 import com.chymaster.octopusagiledashboard.data.remote.dto.AgileRateDto
@@ -27,8 +28,11 @@ import com.chymaster.octopusagiledashboard.domain.model.TariffOption
 import com.chymaster.octopusagiledashboard.domain.model.TariffSegment
 import com.chymaster.octopusagiledashboard.domain.tariff.PaymentMethodPreference
 import com.chymaster.octopusagiledashboard.domain.tariff.RateCoverage
-import com.chymaster.octopusagiledashboard.domain.tariff.SlotRateSelector
+import com.chymaster.octopusagiledashboard.domain.tariff.SlotGrid
+import com.chymaster.octopusagiledashboard.domain.tariff.SlotSelector
+import com.chymaster.octopusagiledashboard.domain.tariff.TariffRateConverters
 import com.chymaster.octopusagiledashboard.domain.tariff.TariffScheduleResolver
+import com.chymaster.octopusagiledashboard.domain.tariff.TariffSupport
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Dispatchers
@@ -64,15 +68,15 @@ class OctopusRepositoryImpl @Inject constructor(
     private val graphQLClient: OctopusGraphQLClient,
     private val preferencesRepository: UserPreferencesRepository,
     private val tariffScheduleRepository: TariffScheduleRepository,
-    private val agilePriceDao: AgilePriceDao,
+    private val slotPriceDao: SlotPriceDao,
     private val consumptionDao: ConsumptionDao,
     private val standingChargeCacheStore: StandingChargeCacheStore
 ) : OctopusRepository {
 
     // ── Agile price in-memory cache ─────────────────────────────────
 
-    /** Unit rates for every tariff currently cached, keyed by (validFrom, tariffCode). */
-    private val _agilePrices = MutableStateFlow<List<AgilePriceEntity>>(emptyList())
+    /** Canonical half-hour slot prices for every tariff currently cached. */
+    private val _agilePrices = MutableStateFlow<List<SlotPriceEntity>>(emptyList())
 
     /** Last fetch attempt per tariff, used only to throttle background retries. */
     private val priceFetchAttempts = ConcurrentHashMap<String, Instant>()
@@ -107,7 +111,7 @@ class OctopusRepositoryImpl @Inject constructor(
         /** 7 days — TTL for the flexible price in-memory cache. */
         private const val FLEXIBLE_CACHE_TTL_SECONDS = 7L * 24 * 3600
         /** 30 minutes in milliseconds — the half-hour slot interval. */
-        private const val HALF_HOUR_MILLIS = 1_800_000L
+        private const val HALF_HOUR_MILLIS = SlotGrid.SLOT_MILLIS
         /** Don't re-attempt an incomplete rate fetch for this long (background calls). */
         private const val PRICE_FETCH_RETRY_SECONDS = 30L * 60
     }
@@ -204,14 +208,14 @@ class OctopusRepositoryImpl @Inject constructor(
     // ── Public API: get ─────────────────────────────────────────────
 
     /**
-     * Unit rates for the tariffs in force over `[start, end)`, normalised to one
-     * rate per half-hour slot.
+     * Half-hourly unit prices for the tariffs in force over `[start, end)`.
      *
      * The effective [TariffSchedule] is clipped to the range; each tariff's
-     * rates are then loaded with the interval-based strategy (rows overlapping
-     * the range → fetch only the uncovered tail). [force] bypasses the
-     * background retry throttle so a user-initiated refresh always re-checks
-     * what Octopus has published since.
+     * cached slots are checked for the first missing run, which is the only
+     * part fetched. [force] bypasses the background retry throttle so a
+     * user-initiated refresh always re-checks what Octopus has published
+     * since. An off-grid [start] is floored, so the result may begin with the
+     * slot containing it.
      */
     override suspend fun getAgilePrices(
         start: Instant,
@@ -221,7 +225,10 @@ class OctopusRepositoryImpl @Inject constructor(
         return withContext(Dispatchers.IO) {
             try {
                 val schedule = tariffScheduleRepository.get()
-                val segments = TariffScheduleResolver.clipToRange(schedule, start, end)
+                // Align the range start down to a slot boundary so the slot
+                // covering an off-grid start (Home's "now - 2h") is included.
+                val rangeStart = Instant.ofEpochMilli(SlotGrid.floorToSlot(start.toEpochMilli()))
+                val segments = TariffScheduleResolver.clipToRange(schedule, rangeStart, end)
                 if (segments.isEmpty()) {
                     return@withContext Result.success(emptyList())
                 }
@@ -234,13 +241,13 @@ class OctopusRepositoryImpl @Inject constructor(
                     if (result.isSuccess) anySuccess = true else lastFailure = result.exceptionOrNull()
                 }
 
-                // Overlap, not `validFrom >= start`: a period that began before
-                // the range (a daily rate, Flexible's open-ended quarterly rate)
-                // prices its first slot.
+                // Slots are already canonical; read from the slot containing
+                // the range start so an off-grid query (Home's "now - 2h")
+                // still returns :00/:30 rows.
                 val codes = segments.map { it.tariffCode }.distinct()
-                val rows = agilePriceDao.queryRangeForTariffs(
+                val rows = slotPriceDao.queryForTariffs(
                     codes,
-                    start.toEpochMilli(),
+                    SlotGrid.floorToSlot(start.toEpochMilli()),
                     end.toEpochMilli()
                 )
                 mergeAndEmitAgilePrices(rows)
@@ -248,7 +255,7 @@ class OctopusRepositoryImpl @Inject constructor(
                 if (!anySuccess && lastFailure != null) {
                     return@withContext Result.failure(lastFailure)
                 }
-                Result.success(selectSlotPrices(rows, segments, start, end))
+                Result.success(selectSlotPrices(rows, segments, rangeStart, end))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ApiError) {
@@ -262,27 +269,21 @@ class OctopusRepositoryImpl @Inject constructor(
     }
 
     /**
-     * What still has to be fetched so [rows] describe their tariff's rates up
-     * to [endMs]. Shapes the fetch decision only — see [RateCoverage.plan].
+     * What still has to be fetched so the cached slots cover `[startMs, endMs)`.
+     * Shapes the fetch decision only — see [RateCoverage.plan].
      */
     private fun loadPlan(
-        rows: List<AgilePriceEntity>,
+        cachedSlotStarts: List<Long>,
         startMs: Long,
-        endMs: Long,
-        expectedCount: Int
+        endMs: Long
     ): RateCoverage.Load =
-        RateCoverage.plan(
-            rows.map { RateCoverage.Period(it.validFrom, it.validTo) },
-            startMs,
-            endMs,
-            expectedCount
-        )
+        RateCoverage.plan(cachedSlotStarts, startMs, endMs)
 
     /**
-     * Makes sure the rates for [segment]'s tariff are cached over the segment,
-     * fetching only the part that is not already covered by published rows.
+     * Makes sure the rates for [segment]'s tariff are cached as half-hour slots
+     * over the segment, fetching only the part that is not already covered.
      *
-     * Completeness is derived from the cached rows themselves, so it survives
+     * Completeness is derived from the cached slots themselves, so it survives
      * process death and cannot drift: a user-initiated refresh ([force]) only
      * re-checks the uncovered tail and never re-downloads a range that already
      * has valid data.
@@ -294,8 +295,9 @@ class OctopusRepositoryImpl @Inject constructor(
     ): Result<Unit> {
         val tariffCode = segment.tariffCode
         val fetchEnd = segment.end
-        val startMs = segment.start.toEpochMilli()
+        val startMs = SlotGrid.ceilToSlot(segment.start.toEpochMilli())
         val endMs = fetchEnd.toEpochMilli()
+        if (startMs >= endMs) return Result.success(Unit)
 
         val mutex = priceFetchMutexes.getOrPut(tariffCode) { Mutex() }
         return mutex.withLock {
@@ -312,49 +314,35 @@ class OctopusRepositoryImpl @Inject constructor(
             }
 
             if (isDemo) {
-                val generated = DemoDataGenerator.generateAgilePriceEntities(
-                    segment.start, fetchEnd, tariffCode
+                val generated = DemoDataGenerator.generateSlotPriceEntities(
+                    Instant.ofEpochMilli(startMs), fetchEnd, tariffCode
                 )
-                // Drop any stale off-grid rows written by older demo versions so
-                // they can't linger as duplicates or skew Room's range counts.
-                agilePriceDao.deleteNonCanonicalInRange(startMs, endMs)
-                agilePriceDao.insertAll(generated)
-                // Real API rates are always grid-aligned, so clearing off-grid
-                // rows from the in-memory cache is safe.
-                _agilePrices.value = _agilePrices.value.filter { it.validFrom % HALF_HOUR_MILLIS == 0L }
+                slotPriceDao.insertAll(generated)
                 return@withLock Result.success(Unit)
             }
 
-            val expectedCount = ((endMs - startMs) / HALF_HOUR_MILLIS).toInt()
-            if (expectedCount <= 0) return@withLock Result.success(Unit)
+            val cachedStarts = slotPriceDao.querySlotStartsForTariff(tariffCode, startMs, endMs)
 
-            val rows = agilePriceDao.queryRangeForTariff(tariffCode, startMs, endMs)
-
-            val result = when (val load = loadPlan(rows, startMs, endMs, expectedCount)) {
+            val result = when (val load = loadPlan(cachedStarts, startMs, endMs)) {
                 RateCoverage.Load.None -> Result.success(Unit)
-                // The cache's "available through" date: fetch only from there,
-                // so slots that already have valid data are never downloaded
-                // again. Rows are replaced on (validFrom, tariffCode).
+                // Fetch only the first missing run, so slots that already have
+                // valid data are never downloaded again. Rows are replaced on
+                // (slotStart, tariffCode).
                 is RateCoverage.Load.Fetch -> fetchAndPersistAgilePrices(
                     productCode = segment.productCode,
                     tariffCode = tariffCode,
                     start = Instant.ofEpochMilli(load.fromMillis),
-                    end = fetchEnd
+                    end = Instant.ofEpochMilli(load.toMillis)
                 )
-                // Partial half-hourly data — fill only the missing blocks.
-                RateCoverage.Load.FillGaps -> {
-                    fillAgilePriceGaps(segment.productCode, tariffCode, segment.start, fetchEnd)
-                    Result.success(Unit)
-                }
             }
 
             // Throttle only while something is still missing; a complete window
-            // must never be blocked by an attempt timestamp.
+            // must never be blocked by an attempt timestamp. Read only the
+            // slot starts — coverage does not need the prices.
             val stillIncomplete = loadPlan(
-                agilePriceDao.queryRangeForTariff(tariffCode, startMs, endMs),
+                slotPriceDao.querySlotStartsForTariff(tariffCode, startMs, endMs),
                 startMs,
-                endMs,
-                expectedCount
+                endMs
             ) != RateCoverage.Load.None
             if (result.isFailure || stillIncomplete) {
                 priceFetchAttempts[tariffCode] = now
@@ -366,11 +354,11 @@ class OctopusRepositoryImpl @Inject constructor(
     }
 
     /**
-     * Slot-normalised prices for `[start, end)` from the cached rows, filtered
+     * Canonical slot prices for `[start, end)` from the cached rows, filtered
      * to the schedule's segments.
      */
     private fun selectSlotPrices(
-        rows: List<AgilePriceEntity>,
+        rows: List<SlotPriceEntity>,
         segments: List<TariffSegment>,
         start: Instant,
         end: Instant
@@ -384,14 +372,15 @@ class OctopusRepositoryImpl @Inject constructor(
             .filter { it.tariffCode in codes }
             .map { it.toDomain() }
             .toList()
-        return SlotRateSelector.selectSlotRates(rates, slotTariffs)
+        return SlotSelector.selectCanonical(rates, slotTariffs)
     }
 
     /** Reactive [selectSlotPrices] over the in-memory cache and the schedule. */
     private fun observeSelectedPrices(start: Instant, end: Instant): Flow<List<AgilePrice>> =
         combine(_agilePrices, tariffScheduleRepository.state) { rows, schedule ->
-            val segments = TariffScheduleResolver.clipToRange(schedule, start, end)
-            selectSlotPrices(rows, segments, start, end)
+            val rangeStart = Instant.ofEpochMilli(SlotGrid.floorToSlot(start.toEpochMilli()))
+            val segments = TariffScheduleResolver.clipToRange(schedule, rangeStart, end)
+            selectSlotPrices(rows, segments, rangeStart, end)
         }.distinctUntilChanged().flowOn(Dispatchers.IO)
 
     override suspend fun refreshStandingCharges(start: Instant, end: Instant): Result<Unit> {
@@ -471,7 +460,7 @@ class OctopusRepositoryImpl @Inject constructor(
             _agilePrices.value = emptyList()
             priceFetchAttempts.clear()
             priceFetchMutexes.clear()
-            agilePriceDao.deleteAll()
+            slotPriceDao.deleteAll()
             // Clear consumption in-memory cache + Room
             _consumption.value = emptyList()
             cachedConsumptionStart = null
@@ -743,6 +732,9 @@ class OctopusRepositoryImpl @Inject constructor(
                     .filter { it.direction == "IMPORT" }
                     .filter { it.isPrepay != true }
                     .filter { it.brand == "OCTOPUS_ENERGY" }
+                    // Four-rate EV products have no standard-unit-rates and no
+                    // charging window in the API, so they cannot be compared.
+                    .filterNot { TariffSupport.isFourRateEv(it.code) }
                     .filter { dto ->
                         dto.availableFrom?.let { OffsetDateTime.parse(it).toInstant() <= now } ?: true
                     }
@@ -772,6 +764,9 @@ class OctopusRepositoryImpl @Inject constructor(
         end: Instant
     ): Result<List<AgilePrice>> {
         return withContext(Dispatchers.IO) {
+            TariffSupport.unsupportedReason(productCode, tariffCode)?.let { reason ->
+                return@withContext Result.failure(ApiError.NoDataError(reason))
+            }
             try {
                 val startStr = DateTimeFormatter.ISO_INSTANT.format(start)
                 val endStr = DateTimeFormatter.ISO_INSTANT.format(end)
@@ -789,8 +784,11 @@ class OctopusRepositoryImpl @Inject constructor(
                     rateStart = { it.validFrom },
                     paymentMethod = { it.paymentMethod }
                 ).map { it.toDomain(tariffCode) }
-                    .sortedBy { it.validFrom }
-                Result.success(rates)
+                // Same ingestion conversion as the cached current-tariff path:
+                // comparison rates come back as canonical half-hour slots.
+                val slots = TariffRateConverters.forProduct(productCode)
+                    .convert(rates, start.toEpochMilli(), end.toEpochMilli())
+                Result.success(slots)
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: ApiError) {
@@ -868,21 +866,22 @@ class OctopusRepositoryImpl @Inject constructor(
     // ── Agile price private helpers ──────────────────────────────────
 
     /**
-     * Merge [rows] into the in-memory agile price cache, deduplicating by
-     * `(validFrom, tariffCode)` and keeping rates for other ranges/tariffs so
+     * Merge [rows] into the in-memory slot-price cache, deduplicating by
+     * `(slotStart, tariffCode)` and keeping slots for other ranges/tariffs so
      * a narrow fetch (e.g. jump-to-date) does not drop the wider series.
      */
-    private fun mergeAndEmitAgilePrices(rows: List<AgilePriceEntity>) {
+    private fun mergeAndEmitAgilePrices(rows: List<SlotPriceEntity>) {
         if (rows.isEmpty()) return
         _agilePrices.value = (_agilePrices.value + rows)
-            .associateBy { it.validFrom to it.tariffCode }
+            .associateBy { it.slotStart to it.tariffCode }
             .values
-            .sortedWith(compareBy({ it.validFrom }, { it.tariffCode }))
+            .sortedWith(compareBy({ it.slotStart }, { it.tariffCode }))
     }
 
     /**
-     * Fetch one tariff's unit rates from the Octopus public API and insert them
-     * into Room. Should NOT be called in demo mode — use [DemoDataGenerator].
+     * Fetch one tariff's unit rates from the Octopus public API, convert them
+     * into canonical half-hour slots with that tariff's conversion layer, and
+     * insert the slots into Room. Should NOT be called in demo mode.
      */
     private suspend fun fetchAndPersistAgilePrices(
         productCode: String,
@@ -890,14 +889,25 @@ class OctopusRepositoryImpl @Inject constructor(
         start: Instant,
         end: Instant
     ): Result<Unit> {
+        // Economy 7 (day/night only) and four-rate EV (day/night/EV peak/EV
+        // off-peak) tariffs do not publish usable standard-unit-rates, and the
+        // register/charging window needed to map them to slots is not in the
+        // public API. Report a clear reason instead of a silent empty series
+        // or the API's HTTP 400.
+        TariffSupport.unsupportedReason(productCode, tariffCode)?.let { reason ->
+            return Result.failure(ApiError.NoDataError(reason))
+        }
         return try {
-            val fetched = PaymentMethodPreference.keepPreferred(
+            val intervals = PaymentMethodPreference.keepPreferred(
                 fetchPublicAgilePrices(productCode, tariffCode, start, end),
                 rateStart = { it.validFrom },
                 paymentMethod = { it.paymentMethod }
-            )
-            val entities = fetched.map { it.toEntity(tariffCode) }
-            agilePriceDao.insertAll(entities)
+            ).map { it.toDomain(tariffCode) }
+            val slots = TariffRateConverters.forProduct(productCode)
+                .convert(intervals, start.toEpochMilli(), end.toEpochMilli())
+            // One call: Room wraps the whole list in a transaction, so a
+            // cancelled ingest cannot leave a partial series behind.
+            slotPriceDao.insertAll(slots.map { it.toSlotEntity() })
             preferencesRepository.saveLastPricesRefresh(System.currentTimeMillis())
             Result.success(Unit)
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1115,52 +1125,6 @@ class OctopusRepositoryImpl @Inject constructor(
         // Fetch each gap synchronously — one at a time.
         for ((gStart, gEnd) in gaps) {
             fetchAndPersistConsumption(gStart, gEnd)
-            // Continue even on failure — partial fill is better than nothing.
-        }
-    }
-
-    /**
-     * Detect and fill gaps in Room rate data for [tariffCode] over
-     * `[start, end)`. Identifies contiguous blocks of missing half-hour slots
-     * and fetches each block from the API synchronously (one at a time).
-     */
-    private suspend fun fillAgilePriceGaps(
-        productCode: String,
-        tariffCode: String,
-        start: Instant,
-        end: Instant
-    ) {
-        val startMs = start.toEpochMilli()
-        val endMs = end.toEpochMilli()
-
-        val existingSlots = agilePriceDao.queryRangeForTariff(tariffCode, startMs, endMs)
-            .map { it.validFrom }
-            .toSet()
-
-        // Find contiguous missing blocks. Iterate slots strictly within
-        // [start, end): the boundary slot at `end` is outside the range, so
-        // checking it would synthesise a bogus zero-length trailing gap.
-        val gaps = mutableListOf<Pair<Instant, Instant>>()
-        var gapStart: Instant? = null
-        var t = start
-        while (t.isBefore(end)) {
-            if (t.toEpochMilli() !in existingSlots) {
-                if (gapStart == null) gapStart = t
-            } else {
-                if (gapStart != null) {
-                    gaps.add(gapStart to t)
-                    gapStart = null
-                }
-            }
-            t = t.plusMillis(HALF_HOUR_MILLIS)
-        }
-        if (gapStart != null) {
-            gaps.add(gapStart to end)
-        }
-
-        // Fetch each gap synchronously — one at a time.
-        for ((gStart, gEnd) in gaps) {
-            fetchAndPersistAgilePrices(productCode, tariffCode, gStart, gEnd)
             // Continue even on failure — partial fill is better than nothing.
         }
     }
