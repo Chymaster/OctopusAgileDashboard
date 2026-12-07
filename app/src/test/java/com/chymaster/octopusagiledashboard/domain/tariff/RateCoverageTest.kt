@@ -21,33 +21,71 @@ class RateCoverageTest {
     }
 
     @Test
-    fun `empty cache fetches from the first expected slot`() {
-        assertEquals(Load.Fetch(midnight), RateCoverage.plan(emptyList(), midnight, midnight + day))
+    fun `empty cache fetches the whole window`() {
+        assertEquals(
+            Load.Fetch(midnight, midnight + day),
+            RateCoverage.plan(emptyList(), midnight, midnight + day)
+        )
     }
 
     @Test
-    fun `an interior hole resumes from the missing slot`() {
+    fun `an interior hole fetches only the hole`() {
+        // The reported behaviour: one missing slot must not re-download the
+        // rest of the window.
         val cached = starts(slotsPerDay).filter { it != midnight + 10 * slot }
-        assertEquals(Load.Fetch(midnight + 10 * slot), RateCoverage.plan(cached, midnight, midnight + day))
+        assertEquals(
+            Load.Fetch(midnight + 10 * slot, midnight + 11 * slot),
+            RateCoverage.plan(cached, midnight, midnight + day)
+        )
     }
 
     @Test
-    fun `a missing tail resumes from the first missing slot`() {
-        // The reported bug: prices stop part-way through the window and the
-        // rest must be fetched from the tail, not ignored or re-downloaded.
+    fun `only the first missing run is fetched`() {
+        val cached = starts(slotsPerDay).filter {
+            it != midnight + 5 * slot && it != midnight + 10 * slot
+        }
+        assertEquals(
+            Load.Fetch(midnight + 5 * slot, midnight + 6 * slot),
+            RateCoverage.plan(cached, midnight, midnight + day)
+        )
+    }
+
+    @Test
+    fun `a missing tail fetches from the tail to the window end`() {
         val cached = starts(10)
-        assertEquals(Load.Fetch(midnight + 10 * slot), RateCoverage.plan(cached, midnight, midnight + day))
+        assertEquals(
+            Load.Fetch(midnight + 10 * slot, midnight + day),
+            RateCoverage.plan(cached, midnight, midnight + day)
+        )
+    }
+
+    @Test
+    fun `a multi-slot hole is fetched as one run`() {
+        val cached = starts(slotsPerDay).filter { it < midnight + 4 * slot || it >= midnight + 7 * slot }
+        assertEquals(
+            Load.Fetch(midnight + 4 * slot, midnight + 7 * slot),
+            RateCoverage.plan(cached, midnight, midnight + day)
+        )
+    }
+
+    @Test
+    fun `a gap before the first published slot is allowed`() {
+        // Nothing was published for the opening slots (publication lag or a
+        // tariff that began later); that must not loop fetch forever.
+        val cached = starts(slotsPerDay).drop(5)
+        assertEquals(Load.None, RateCoverage.plan(cached, midnight, midnight + day))
     }
 
     @Test
     fun `an off-grid window start uses the next canonical slot`() {
-        assertEquals(Load.Fetch(midnight + slot), RateCoverage.plan(emptyList(), midnight + 1, midnight + day))
+        assertEquals(
+            Load.Fetch(midnight + slot, midnight + day),
+            RateCoverage.plan(emptyList(), midnight + 1, midnight + day)
+        )
     }
 
     @Test
     fun `a slot at the window end is not expected`() {
-        // Slots [midnight, midnight + day) are 48; the start at midnight + day
-        // is outside the half-open window.
         assertEquals(Load.None, RateCoverage.plan(starts(slotsPerDay), midnight, midnight + day))
     }
 
@@ -60,7 +98,10 @@ class RateCoverageTest {
     @Test
     fun `duplicates do not fake completeness`() {
         val cached = (0 until 10).flatMap { listOf(midnight + it * slot, midnight + it * slot) }
-        assertEquals(Load.Fetch(midnight + 10 * slot), RateCoverage.plan(cached, midnight, midnight + day))
+        assertEquals(
+            Load.Fetch(midnight + 10 * slot, midnight + day),
+            RateCoverage.plan(cached, midnight, midnight + day)
+        )
     }
 
     @Test

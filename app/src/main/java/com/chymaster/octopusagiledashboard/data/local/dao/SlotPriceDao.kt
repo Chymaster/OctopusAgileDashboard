@@ -31,6 +31,17 @@ interface SlotPriceDao {
         endMillis: Long
     ): List<SlotPriceEntity>
 
+    /** Just the cached slot starts for one tariff — coverage checks need no prices. */
+    @Query(
+        "SELECT slotStart FROM slot_prices WHERE tariffCode = :tariffCode " +
+            "AND slotStart >= :startMillis AND slotStart < :endMillis ORDER BY slotStart ASC"
+    )
+    suspend fun querySlotStartsForTariff(
+        tariffCode: String,
+        startMillis: Long,
+        endMillis: Long
+    ): List<Long>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(items: List<SlotPriceEntity>)
 

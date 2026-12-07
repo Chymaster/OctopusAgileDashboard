@@ -26,13 +26,17 @@ interface OctopusRepository {
     fun observeStandingChargeTotal(start: Instant, end: Instant): Flow<Double?>
 
     /**
-     * Get agile prices for [start]..[end].
+     * Get half-hourly unit prices for [start]..[end].
      *
-     * Rates are derived from the cache, which is extended only where published
-     * data is missing: a fetch resumes from the cache's "available through"
-     * instant, so a slot that already has valid data is never downloaded again.
-     * [force] bypasses the background retry throttle — pass true for
-     * user-initiated loads and refreshes.
+     * Rates are derived from the cache, which is extended only where data is
+     * missing: a fetch covers the first missing run of slots, so a slot that
+     * already has valid data is never downloaded again. [force] bypasses the
+     * background retry throttle — pass true for user-initiated loads and
+     * refreshes.
+     *
+     * [start] is floored to a slot boundary, so when it is not on the grid the
+     * result may begin with the slot that contains it (Home relies on this to
+     * price "now"). When [start] is already aligned the result starts there.
      *
      * Returns [Result.failure] with an [ApiError] on API/network failure.
      */

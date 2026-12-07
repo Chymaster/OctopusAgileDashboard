@@ -87,10 +87,14 @@ the window prices only the slots inside it, an interior hole emits nothing, and
 no slot is invented past the last published period.
 
 Completeness is derived from the cached slots themselves
-(`RateCoverage.plan`): walk the expected slots and fetch from the first missing
-one. Insertion replaces on `(slotStart, tariffCode)`, so re-expanding a tail is
-idempotent. `force` bypasses the background retry throttle (30 min). Screen
-entry and refresh pass it, so user action always re-checks what Octopus has
+(`RateCoverage.plan`): walk the expected slots and fetch the **first missing
+run** only, so an interior hole costs one small request while a missing tail
+runs to the window end. A gap before the first cached slot is allowed — the
+tariff had not published there — and does not keep the window incomplete.
+Insertion replaces on `(slotStart, tariffCode)` and runs as one Room
+transaction, so re-expanding a run is idempotent and cannot leave a partial
+series. `force` bypasses the background retry throttle (30 min). Screen entry
+and refresh pass it, so user action always re-checks what Octopus has
 published since; there is no timer.
 
 Reads return one price per slot (`SlotSelector`): a row is kept only when its

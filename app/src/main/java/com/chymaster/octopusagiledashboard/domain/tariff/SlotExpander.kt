@@ -33,37 +33,51 @@ object SlotExpander {
             .sortedBy { it.validFrom }
         if (sorted.isEmpty()) return emptyList()
 
+        val startMs = LongArray(sorted.size) { sorted[it].validFrom.toEpochMilli() }
+        val endMs = LongArray(sorted.size) { sorted[it].validTo.toEpochMilli() }
+        // Highest end seen up to each index, so a slot can stop scanning back
+        // as soon as no earlier interval can still cover it.
+        val maxEndPrefix = LongArray(sorted.size)
+        var maxEnd = Long.MIN_VALUE
+        for (i in sorted.indices) {
+            maxEnd = maxOf(maxEnd, endMs[i])
+            maxEndPrefix[i] = maxEnd
+        }
+
         val out = ArrayList<AgilePrice>()
         var index = -1
-        var slot = ceilToGrid(windowStartMillis, slotMillis)
+        var slot = SlotGrid.ceilToGrid(windowStartMillis, slotMillis)
         while (slot < windowEndMillis) {
-            while (index + 1 < sorted.size &&
-                sorted[index + 1].validFrom.toEpochMilli() <= slot
-            ) {
+            while (index + 1 < sorted.size && startMs[index + 1] <= slot) {
                 index++
             }
-            if (index >= 0) {
-                val rate = sorted[index]
-                val effectiveEnd = minOf(rate.validTo.toEpochMilli(), windowEndMillis)
-                if (slot < effectiveEnd) {
-                    out.add(
-                        AgilePrice(
-                            validFrom = Instant.ofEpochMilli(slot),
-                            validTo = Instant.ofEpochMilli(slot + slotMillis),
-                            priceExcVat = rate.priceExcVat,
-                            priceIncVat = rate.priceIncVat,
-                            tariffCode = rate.tariffCode
-                        )
-                    )
+            // The latest interval that both starts at or before the slot and
+            // still covers it wins. If a later-starting (possibly nested)
+            // interval has already ended, fall back to an earlier one.
+            var chosen = -1
+            var j = index
+            while (j >= 0) {
+                if (slot < endMs[j]) {
+                    chosen = j
+                    break
                 }
+                if (maxEndPrefix[j] <= slot) break
+                j--
+            }
+            if (chosen >= 0) {
+                val rate = sorted[chosen]
+                out.add(
+                    AgilePrice(
+                        validFrom = Instant.ofEpochMilli(slot),
+                        validTo = Instant.ofEpochMilli(slot + slotMillis),
+                        priceExcVat = rate.priceExcVat,
+                        priceIncVat = rate.priceIncVat,
+                        tariffCode = rate.tariffCode
+                    )
+                )
             }
             slot += slotMillis
         }
         return out
-    }
-
-    private fun ceilToGrid(epochMillis: Long, slotMillis: Long): Long {
-        val floored = Math.floorDiv(epochMillis, slotMillis) * slotMillis
-        return if (floored == epochMillis) floored else floored + slotMillis
     }
 }

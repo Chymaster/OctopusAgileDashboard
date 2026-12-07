@@ -42,13 +42,11 @@ class SlotGridTest {
     }
 
     @Test
-    fun `expected slot count excludes a partial start and the end boundary`() {
-        assertEquals(1, SlotGrid.expectedSlotCount(base, base + slot))
-        assertEquals(3, SlotGrid.expectedSlotCount(base, base + 3 * slot))
-        // An off-grid start begins at the next slot start.
-        assertEquals(2, SlotGrid.expectedSlotCount(base + 1, base + 3 * slot))
-        // A slot start at the end is outside the half-open window.
-        assertEquals(0, SlotGrid.expectedSlotCount(base + slot, base + slot))
-        assertEquals(0, SlotGrid.expectedSlotCount(base, base))
+    fun `grid helpers accept a custom slot length`() {
+        val hour = 3_600_000L
+        val hourBase = SlotGrid.floorToGrid(base, hour)
+        assertEquals(hourBase, SlotGrid.floorToGrid(hourBase + 1, hour))
+        assertEquals(hourBase + hour, SlotGrid.ceilToGrid(hourBase + 1, hour))
+        assertEquals(hourBase, SlotGrid.ceilToGrid(hourBase, hour))
     }
 }

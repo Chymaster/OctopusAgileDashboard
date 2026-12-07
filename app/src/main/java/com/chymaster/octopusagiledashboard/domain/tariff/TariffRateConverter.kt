@@ -108,9 +108,6 @@ object TariffRateConverters {
         }
     }
 
-    fun forRates(productCode: String?, intervals: List<AgilePrice>): TariffRateConverter =
-        if (productCode.isNullOrBlank()) ShapeDetectingConverter else forProduct(productCode)
-
     /** True when every row is an aligned, exactly-30-minute interval. */
     fun looksHalfHourly(intervals: List<AgilePrice>): Boolean {
         if (intervals.isEmpty()) return false

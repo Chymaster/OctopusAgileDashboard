@@ -114,8 +114,6 @@ class OctopusRepositoryImpl @Inject constructor(
         private const val HALF_HOUR_MILLIS = SlotGrid.SLOT_MILLIS
         /** Don't re-attempt an incomplete rate fetch for this long (background calls). */
         private const val PRICE_FETCH_RETRY_SECONDS = 30L * 60
-        /** Rows per Room insert when a long block expands into many slots. */
-        private const val SLOT_INSERT_CHUNK = 2_000
     }
 
     // ── Public API: observe ──────────────────────────────────────────
@@ -210,14 +208,14 @@ class OctopusRepositoryImpl @Inject constructor(
     // ── Public API: get ─────────────────────────────────────────────
 
     /**
-     * Unit rates for the tariffs in force over `[start, end)`, normalised to one
-     * rate per half-hour slot.
+     * Half-hourly unit prices for the tariffs in force over `[start, end)`.
      *
      * The effective [TariffSchedule] is clipped to the range; each tariff's
-     * rates are then loaded with the interval-based strategy (rows overlapping
-     * the range → fetch only the uncovered tail). [force] bypasses the
-     * background retry throttle so a user-initiated refresh always re-checks
-     * what Octopus has published since.
+     * cached slots are checked for the first missing run, which is the only
+     * part fetched. [force] bypasses the background retry throttle so a
+     * user-initiated refresh always re-checks what Octopus has published
+     * since. An off-grid [start] is floored, so the result may begin with the
+     * slot containing it.
      */
     override suspend fun getAgilePrices(
         start: Instant,
@@ -275,11 +273,11 @@ class OctopusRepositoryImpl @Inject constructor(
      * Shapes the fetch decision only — see [RateCoverage.plan].
      */
     private fun loadPlan(
-        rows: List<SlotPriceEntity>,
+        cachedSlotStarts: List<Long>,
         startMs: Long,
         endMs: Long
     ): RateCoverage.Load =
-        RateCoverage.plan(rows.map { it.slotStart }, startMs, endMs)
+        RateCoverage.plan(cachedSlotStarts, startMs, endMs)
 
     /**
      * Makes sure the rates for [segment]'s tariff are cached as half-hour slots
@@ -323,25 +321,26 @@ class OctopusRepositoryImpl @Inject constructor(
                 return@withLock Result.success(Unit)
             }
 
-            val rows = slotPriceDao.queryForTariff(tariffCode, startMs, endMs)
+            val cachedStarts = slotPriceDao.querySlotStartsForTariff(tariffCode, startMs, endMs)
 
-            val result = when (val load = loadPlan(rows, startMs, endMs)) {
+            val result = when (val load = loadPlan(cachedStarts, startMs, endMs)) {
                 RateCoverage.Load.None -> Result.success(Unit)
-                // Fetch only from the first missing slot, so slots that
-                // already have valid data are never downloaded again. Rows are
-                // replaced on (slotStart, tariffCode).
+                // Fetch only the first missing run, so slots that already have
+                // valid data are never downloaded again. Rows are replaced on
+                // (slotStart, tariffCode).
                 is RateCoverage.Load.Fetch -> fetchAndPersistAgilePrices(
                     productCode = segment.productCode,
                     tariffCode = tariffCode,
                     start = Instant.ofEpochMilli(load.fromMillis),
-                    end = fetchEnd
+                    end = Instant.ofEpochMilli(load.toMillis)
                 )
             }
 
             // Throttle only while something is still missing; a complete window
-            // must never be blocked by an attempt timestamp.
+            // must never be blocked by an attempt timestamp. Read only the
+            // slot starts — coverage does not need the prices.
             val stillIncomplete = loadPlan(
-                slotPriceDao.queryForTariff(tariffCode, startMs, endMs),
+                slotPriceDao.querySlotStartsForTariff(tariffCode, startMs, endMs),
                 startMs,
                 endMs
             ) != RateCoverage.Load.None
@@ -906,8 +905,9 @@ class OctopusRepositoryImpl @Inject constructor(
             ).map { it.toDomain(tariffCode) }
             val slots = TariffRateConverters.forProduct(productCode)
                 .convert(intervals, start.toEpochMilli(), end.toEpochMilli())
-            val entities = slots.map { it.toSlotEntity() }
-            entities.chunked(SLOT_INSERT_CHUNK).forEach { slotPriceDao.insertAll(it) }
+            // One call: Room wraps the whole list in a transaction, so a
+            // cancelled ingest cannot leave a partial series behind.
+            slotPriceDao.insertAll(slots.map { it.toSlotEntity() })
             preferencesRepository.saveLastPricesRefresh(System.currentTimeMillis())
             Result.success(Unit)
         } catch (e: kotlinx.coroutines.CancellationException) {

@@ -57,8 +57,10 @@ class SlotSelectorTest {
     }
 
     @Test
-    fun `output is ordered by slot start`() {
-        val rows = listOf(slotPrice(base + slot, agile), slotPrice(base, agile))
+    fun `preserves the caller's slot order`() {
+        // Callers supply rows in ascending slot order, so the selector never
+        // re-sorts a year of slots on every emission.
+        val rows = listOf(slotPrice(base, agile), slotPrice(base + slot, agile))
         val selected = SlotSelector.selectCanonical(rows, mapOf(base to agile, base + slot to agile))
         assertEquals(listOf(base, base + slot), selected.map { it.validFrom.toEpochMilli() })
     }

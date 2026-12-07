@@ -174,6 +174,22 @@ class TariffRateConverterTest {
     }
 
     @Test
+    fun `a nested later interval does not hide the earlier one after it ends`() {
+        // A corrected/nested period B ends before the period A it overlapped;
+        // slots after B must fall back to A.
+        val rates = listOf(
+            rate(base, base + 3 * hour, priceIncVat = 10.0),
+            rate(base + hour, base + 2 * hour, priceIncVat = 20.0)
+        )
+        val slots = convert(rates, base, base + 3 * hour)
+        assertEquals(6, slots.size)
+        assertEquals(
+            listOf(10.0, 10.0, 20.0, 20.0, 10.0, 10.0),
+            slots.map { it.priceIncVat }
+        )
+    }
+
+    @Test
     fun `slots after the last published period are left unpriced`() {
         val slots = convert(listOf(rate(base, base + 3 * hour)), base, base + 10 * slot)
         assertEquals(6, slots.size)
@@ -220,7 +236,6 @@ class TariffRateConverterTest {
     @Test
     fun `unknown products fall back to shape detection`() {
         assertSame(ShapeDetectingConverter, TariffRateConverters.forProduct("FUTURE-TARIFF-1"))
-        assertSame(ShapeDetectingConverter, TariffRateConverters.forRates(null, emptyList()))
     }
 
     @Test

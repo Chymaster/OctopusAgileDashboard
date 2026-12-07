@@ -18,19 +18,19 @@ object SlotGrid {
 
     /** The start of the slot containing [epochMillis]. */
     fun floorToSlot(epochMillis: Long): Long =
-        Math.floorDiv(epochMillis, SLOT_MILLIS) * SLOT_MILLIS
+        floorToGrid(epochMillis, SLOT_MILLIS)
 
     /** The first slot start at or after [epochMillis]. */
-    fun ceilToSlot(epochMillis: Long): Long {
-        val floored = floorToSlot(epochMillis)
-        return if (floored == epochMillis) floored else floored + SLOT_MILLIS
-    }
+    fun ceilToSlot(epochMillis: Long): Long =
+        ceilToGrid(epochMillis, SLOT_MILLIS)
 
-    /** Number of canonical slot starts in `[startMillis, endMillis)`. */
-    fun expectedSlotCount(startMillis: Long, endMillis: Long): Int {
-        val first = ceilToSlot(startMillis)
-        if (first >= endMillis) return 0
-        val span = endMillis - first
-        return ((span + SLOT_MILLIS - 1) / SLOT_MILLIS).toInt()
+    /** Floor [epochMillis] to a [slotMillis] boundary. */
+    fun floorToGrid(epochMillis: Long, slotMillis: Long): Long =
+        Math.floorDiv(epochMillis, slotMillis) * slotMillis
+
+    /** Ceil [epochMillis] to a [slotMillis] boundary. */
+    fun ceilToGrid(epochMillis: Long, slotMillis: Long): Long {
+        val floored = floorToGrid(epochMillis, slotMillis)
+        return if (floored == epochMillis) floored else floored + slotMillis
     }
 }

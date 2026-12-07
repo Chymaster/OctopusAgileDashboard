@@ -10,6 +10,9 @@ import com.chymaster.octopusagiledashboard.domain.model.AgilePrice
  * kept only when its own tariff code equals the tariff mapped to its
  * `validFrom`. That prevents cross-tariff borrowing and stale carry-forward —
  * a slot with no row for the tariff in force stays unpriced.
+ *
+ * Callers supply [rows] in ascending slot order (Room `ORDER BY slotStart ASC`
+ * or the sorted in-memory cache), so the output is not re-sorted.
  */
 object SlotSelector {
 
@@ -23,6 +26,6 @@ object SlotSelector {
             val slotStart = row.validFrom.toEpochMilli()
             if (slotTariffs[slotStart] == row.tariffCode) out.add(row)
         }
-        return out.sortedBy { it.validFrom }
+        return out
     }
 }
