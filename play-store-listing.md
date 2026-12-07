@@ -54,12 +54,14 @@ Plan ahead with a full price schedule up to 2 days in the future. Prices are gro
 **⚙️ Fully Configurable**
 • Adjust the green/amber and amber/red price thresholds to match your own definition of "cheap"
 • Your tariff is detected automatically from your account; a manual override is there if you need it
+• Prices work for every half-hourly Octopus tariff — Agile, Cosy, Go, Flexible, fixed and Tracker — not just Agile (Economy 7 and four-rate EV tariffs are not yet supported)
 • Supports all UK distribution regions
 • Works without entering any credentials — public price data is free for everyone
 
 ## What's new
 
-• Future Prices now shows only prices Octopus has actually published — a slot with no published rate is left blank instead of repeating an older one
-• Fixed Cosy, fixed-rate and Flexible tariffs showing a single price across the whole schedule
-• Prices refresh whenever you open a screen or return to the app, downloading only newly published rates
-• Direct-debit prices are now preferred when Octopus publishes both payment variants
+• Prices for every tariff type now line up on the same half-hourly grid — Cosy, fixed-rate, Flexible, Go and Tracker schedules are expanded correctly instead of showing one rate across the day
+• Octopus Go and Tracker cheap and standard periods are priced at the right times
+• Economy 7 and four-rate EV tariffs now show a clear "not supported" message instead of failing silently
+• Faster, lighter refreshes: only missing price slots are downloaded, and large ranges no longer reload everything
+• Smaller internal clean-up and reliability fixes
