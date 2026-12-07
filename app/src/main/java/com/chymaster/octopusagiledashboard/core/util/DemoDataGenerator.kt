@@ -1,7 +1,7 @@
 package com.chymaster.octopusagiledashboard.core.util
 
-import com.chymaster.octopusagiledashboard.data.local.entity.AgilePriceEntity
 import com.chymaster.octopusagiledashboard.data.local.entity.ConsumptionEntity
+import com.chymaster.octopusagiledashboard.data.local.entity.SlotPriceEntity
 import java.time.Instant
 import java.time.ZoneId
 import java.time.temporal.ChronoUnit
@@ -53,19 +53,19 @@ object DemoDataGenerator {
     }
 
     /**
-     * Generate demo [AgilePriceEntity] rows for [start] to [end] using a
+     * Generate demo [SlotPriceEntity] rows for [start] to [end] using a
      * realistic UK Agile tariff price profile. Prices are in pence per kWh
      * (inc VAT) and follow a typical time-of-day pattern: cheap overnight,
      * moderate daytime, peak in morning and evening.
      */
-    fun generateAgilePriceEntities(
+    fun generateSlotPriceEntities(
         start: Instant,
         end: Instant,
         tariffCode: String
-    ): List<AgilePriceEntity> {
-        val rows = mutableListOf<AgilePriceEntity>()
+    ): List<SlotPriceEntity> {
+        val rows = mutableListOf<SlotPriceEntity>()
         // Align to the canonical :00/:30 grid so overlapping requests always
-        // produce identical validFrom keys and PK dedup collapses them.
+        // produce identical slotStart keys and PK dedup collapses them.
         var t = Instant.ofEpochSecond(Math.floorDiv(start.epochSecond, HALF_HOUR_SECONDS) * HALF_HOUR_SECONDS)
         while (t.isBefore(end)) {
             val next = t.plus(30, ChronoUnit.MINUTES)
@@ -75,9 +75,8 @@ object DemoDataGenerator {
             val priceIncVat = generatePrice(hour, rng)
             val priceExcVat = roundTo(priceIncVat / 1.05, 4) // reverse 5% VAT
             rows.add(
-                AgilePriceEntity(
-                    validFrom = t.toEpochMilli(),
-                    validTo = next.toEpochMilli(),
+                SlotPriceEntity(
+                    slotStart = t.toEpochMilli(),
                     priceExcVat = priceExcVat,
                     priceIncVat = priceIncVat,
                     tariffCode = tariffCode

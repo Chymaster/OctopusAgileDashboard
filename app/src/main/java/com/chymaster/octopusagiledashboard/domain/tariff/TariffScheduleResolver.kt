@@ -21,7 +21,7 @@ import java.time.Instant
 object TariffScheduleResolver {
 
     /** Canonical half-hour slot. */
-    const val SLOT_MILLIS = 1_800_000L
+    const val SLOT_MILLIS = SlotGrid.SLOT_MILLIS
 
     /**
      * Sorts, drops zero-length entries, collapses adjacent agreements on the
@@ -100,7 +100,12 @@ object TariffScheduleResolver {
     ): Map<Long, String> {
         if (segments.isEmpty() || !start.isBefore(end)) return emptyMap()
         val map = HashMap<Long, String>()
-        var t = start
+        // Align to the canonical grid so an off-grid query start (e.g. Home's
+        // "now - 2h") still yields :00/:30 slot starts, and a slot covering
+        // the range start is included.
+        var t = Instant.ofEpochMilli(
+            Math.floorDiv(start.toEpochMilli(), slotMillis) * slotMillis
+        )
         while (t.isBefore(end)) {
             val segment = segments.lastOrNull { !t.isBefore(it.start) && t.isBefore(it.end) }
             if (segment != null) map[t.toEpochMilli()] = segment.tariffCode

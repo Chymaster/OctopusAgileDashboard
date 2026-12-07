@@ -3,21 +3,21 @@ package com.chymaster.octopusagiledashboard.data.local
 import androidx.room.Database
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
-import com.chymaster.octopusagiledashboard.data.local.dao.AgilePriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.ConsumptionDao
+import com.chymaster.octopusagiledashboard.data.local.dao.SlotPriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.StandingChargeDao
-import com.chymaster.octopusagiledashboard.data.local.entity.AgilePriceEntity
 import com.chymaster.octopusagiledashboard.data.local.entity.ConsumptionEntity
+import com.chymaster.octopusagiledashboard.data.local.entity.SlotPriceEntity
 import com.chymaster.octopusagiledashboard.data.local.entity.StandingChargeEntity
 
 @Database(
-    entities = [AgilePriceEntity::class, ConsumptionEntity::class, StandingChargeEntity::class],
-    version = 3,
+    entities = [SlotPriceEntity::class, ConsumptionEntity::class, StandingChargeEntity::class],
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class OctopusDatabase : RoomDatabase() {
-    abstract fun agilePriceDao(): AgilePriceDao
+    abstract fun slotPriceDao(): SlotPriceDao
     abstract fun consumptionDao(): ConsumptionDao
     abstract fun standingChargeDao(): StandingChargeDao
 }

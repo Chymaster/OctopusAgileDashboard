@@ -63,40 +63,54 @@ never read.
 ## Prices (`OctopusRepositoryImpl`)
 
 `getAgilePrices(start, end, force)` clips the schedule to the range and, per
-segment (per tariff), loads rates from Room. A rate is an **interval** and may
-be open-ended: the API omits `valid_to` for the period still in force (e.g.
-Flexible's current quarter), which is stored as `OPEN_ENDED_MILLIS` so the NOT
-NULL cache column needs no migration.
+segment (per tariff), loads **canonical half-hour slots** from Room. Every
+tariff shares one storage shape: one row per `:00/:30` slot, keyed by
+`(slotStart, tariffCode)` in `slot_prices`.
 
-Reads are **overlap** queries (`validFrom < end AND validTo > start`), so a
-period that began before the range still prices its first slot. Completeness is
-derived from the cached rows themselves (`RateCoverage.plan`), not from an
-in-memory claim:
+The API still publishes **intervals** — Agile 30 minutes, Flexible/Cosy/fixed
+multi-hour, daily or quarterly, sometimes open-ended (the API omits `valid_to`
+for the period in force; it is mapped to `OPEN_ENDED_MILLIS` as converter
+input). A per-tariff conversion layer rewrites them into slots at ingestion
+(`TariffRateConverters` + `SlotExpander`):
 
-- a half-hourly series (Agile) is complete when every slot is present; holes
-  are gap-filled;
-- a multi-period series (Cosy, fixed, Flexible) is complete when its periods
-  tile the window with no interior gap; an open-ended period covers the rest.
-  Otherwise the fetch resumes from the first uncovered instant — the cache's
-  "available through" date — so slots that already have valid data are never
-  downloaded again.
+- Agile (`AGILE*`) is natively half-hourly, so each API row maps to one slot.
+- Block tariffs (`VAR`, `COSY`, `GO`, `SILVER`, `OE-FIX`, `INTELLI`, …) are
+  expanded: every canonical slot whose start lies inside the block gets the
+  block's price.
+- An open-ended period is clipped to the fetch window, so no infinite row is
+  ever stored.
+- Unknown products fall back to shape detection (all rows exactly 30 minutes →
+  half-hourly; otherwise block).
 
-`force` bypasses the background retry throttle (30 min). Screen entry and
-refresh pass it, so user action always re-checks what Octopus has published
-since; there is no timer.
+Conversion is clipped to the requested window: an interval that began before
+the window prices only the slots inside it, an interior hole emits nothing, and
+no slot is invented past the last published period.
 
-The returned series is **normalised to one rate per half-hour slot**
-(`SlotRateSelector`), carrying the tariff code that produced it. A slot is
-priced only if a row covers it (`validFrom ≤ slot < validTo`); slots after the
-last published period are omitted rather than repeating a stale rate, and the
-neighbouring tariff's rate is never borrowed. Overlapping
-`DIRECT_DEBIT` / `NON_DIRECT_DEBIT` rows are collapsed before caching,
-preferring direct debit (`PaymentMethodPreference`).
+Completeness is derived from the cached slots themselves
+(`RateCoverage.plan`): walk the expected slots and fetch from the first missing
+one. Insertion replaces on `(slotStart, tariffCode)`, so re-expanding a tail is
+idempotent. `force` bypasses the background retry throttle (30 min). Screen
+entry and refresh pass it, so user action always re-checks what Octopus has
+published since; there is no timer.
 
-Room schema v3 (from v2) is migrated, not dropped: `agile_prices` and
-`standing_charges` gain a composite key `(validFrom, tariffCode)`. The
-consumption table is preserved because it is the user's only offline copy of
-usage history.
+Reads return one price per slot (`SlotSelector`): a row is kept only when its
+tariff code equals the tariff in force at that slot start. A switch at 12:17
+means the 12:00 slot is still the old tariff and 12:30 onward the new one.
+Slots with no row for the tariff in force stay unpriced; the neighbouring
+tariff's rate is never borrowed. Overlapping `DIRECT_DEBIT` /
+`NON_DIRECT_DEBIT` rows are collapsed before conversion, preferring direct
+debit (`PaymentMethodPreference`).
+
+Room schema v4 (from v3) replaces `agile_prices` with `slot_prices`. Cached
+price rows are derived data and are dropped and re-fetched; the consumption
+table is preserved because it is the user's only offline copy of usage
+history.
+
+Known limitation: an open-ended block is materialised only up to the requested
+window, but a block Octopus publishes later *inside* an already-populated
+window is not overwritten by a tail-only fetch. It is corrected when a fetch
+covers those slots again (for example after a cache wipe or when the requested
+range extends past the cached tail).
 
 ## Standing charges
 
