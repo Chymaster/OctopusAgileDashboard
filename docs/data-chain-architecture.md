@@ -104,14 +104,15 @@ Two of the three Octopus data types (consumption, standing charges) use a dedica
 5. Provides `observeRange()` (domain objects) and `observeRangeEntities()` (raw entities) as reactive Flows
 6. Provides `loadRange()`, `refreshFromApi()`, and `clear()` as imperative mutation methods
 
-### Agile Prices (managed inline by OctopusRepositoryImpl)
+### Half-Hour Slot Prices (managed inline by OctopusRepositoryImpl)
 
 ```
-Public Agile API → agilePriceDao.insertAll() → in-memory StateFlow → UI
+Public unit-rate API → TariffRateConverters → slotPriceDao.insertAll() → in-memory StateFlow → UI
 ```
 
-- Agile prices are managed directly by `OctopusRepositoryImpl` using an in-memory `MutableStateFlow<List<AgilePriceEntity>>` backed by Room.
-- Rows are keyed by `(validFrom, tariffCode)`; queries are tariff-scoped and the returned series is normalised to one rate per half-hour slot by `SlotRateSelector`.
+- Unit prices for every tariff are managed directly by `OctopusRepositoryImpl` using an in-memory `MutableStateFlow<List<SlotPriceEntity>>` backed by Room.
+- Storage is uniform: every tariff is one row per canonical `:00/:30` slot, keyed by `(slotStart, tariffCode)` in `slot_prices`, regardless of the shape the API publishes. A per-tariff conversion layer (`TariffRateConverters` + `SlotExpander`) expands block tariffs into half-hour slots at ingestion; Agile passes through unchanged. Open-ended periods are clipped to the fetch window.
+- Reads are tariff-scoped and return one price per slot via `SlotSelector`.
 - Prices are **always fetched from the real Octopus public API** (unauthenticated), regardless of demo mode. The API requires no credentials.
 - Which product/tariff is fetched comes from the effective tariff schedule (`TariffScheduleRepository`) — the detected history, the manual override, the demo agreement, or the configured product code as a fallback.
 - Future Prices supports scroll-back by fetching older one-day windows.
@@ -233,7 +234,7 @@ UserPreferencesRepository.saveCredentials()
     │
     ▼
 OctopusRepository.wipeAllCaches()
-    ├── Agile prices: clear StateFlow + cachedPricesStart/End + agilePriceDao.deleteAll()
+    ├── Prices: clear StateFlow + slotPriceDao.deleteAll()
     ├── ConsumptionCacheStore.clear()      (in-memory + Room)
     └── StandingChargeCacheStore.clear()   (in-memory + Room)
 ```
@@ -291,7 +292,7 @@ The flexible price is a single `Double` value (the current rate), not a time ser
 | `StandingChargeCacheStore` | `data/local/StandingChargeCacheStore.kt` | Unified standing charge cache — always real public API, backed by Room + in-memory StateFlow |
 | `DemoDataGenerator` | `core/util/DemoDataGenerator.kt` | Pure generator for synthetic consumption entities (demo mode only) |
 | `DemoCacheStore` | `data/local/DemoCacheStore.kt` | **No-op placeholder** — consumption migrated to `ConsumptionCacheStore`, standing charges to `StandingChargeCacheStore` |
-| Room Database | `data/local/OctopusDatabase.kt` | Persistent cache (agile_prices, consumption, standing_charges tables) |
+| Room Database | `data/local/OctopusDatabase.kt` | Persistent cache (slot_prices, consumption, standing_charges tables) |
 | `UserPreferencesRepository` | `data/prefs/UserPreferencesRepository.kt` | DataStore-based preferences; source of `isDemoMode`, `hasCredentials`, flexible price cache, thresholds |
 | `SecureApiKeyStore` | `data/prefs/SecureApiKeyStore.kt` | EncryptedSharedPreferences wrapper for the API key |
 | `AuthInterceptor` | `core/network/AuthInterceptor.kt` | OkHttp interceptor; adds Basic auth only to meter/consumption endpoints |

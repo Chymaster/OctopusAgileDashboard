@@ -1,85 +1,64 @@
 package com.chymaster.octopusagiledashboard.domain.tariff
 
 /**
- * Decides what still has to be loaded for a window of cached rate rows.
+ * Decides what still has to be loaded for a window, now that every tariff is
+ * stored as one row per canonical half-hour slot.
  *
- * Agile-style tariffs publish exactly one row per half-hour slot, so coverage
- * can be checked by counting rows and a hole is a gap to fill. Multi-period
- * tariffs (Cosy, fixed, Flexible/quarterly) publish one row per price period —
- * a few hours, or a whole quarter — so what matters is whether the periods run
- * unbroken to the end of the window. When they stop short, the fetch resumes
- * from the first uncovered instant (the cache's "available through" date)
- * instead of downloading the whole window again.
+ * Coverage is slot existence: walk the expected slot starts in
+ * `[startMillis, endMillis)` and report the first missing run. Fetching only
+ * that run (rather than everything after it) keeps an interior hole cheap,
+ * while a missing tail naturally runs to the window end. Because insertion is
+ * idempotent (`REPLACE` on the `(slotStart, tariffCode)` key), re-expanding a
+ * run is safe.
  *
- * An open-ended period ([OPEN_ENDED_MILLIS]) is in force indefinitely, so it
- * covers every later slot and the window is complete.
+ * A gap *before the first cached slot* is treated as complete: when a tariff
+ * has not published rates for the start of the window (publication lag, or an
+ * agreement that begins later), those slots stay unpriced and must not make
+ * the window permanently incomplete.
  */
 object RateCoverage {
 
-    /** One rate row's validity window, in epoch millis. */
-    data class Period(val start: Long, val end: Long)
-
-    /** What to load for a window, given the rows already cached. */
+    /** What to load for a window, given the slots already cached. */
     sealed interface Load {
-        /** The cached rows cover the whole window. */
+        /** Every expected slot is cached (leading gaps allowed). */
         data object None : Load
 
-        /** Fetch `[fromMillis, end)` — the cached rows stop short or have a hole. */
-        data class Fetch(val fromMillis: Long) : Load
-
-        /** A slot-by-slot series with some slots missing — fetch just the gaps. */
-        data object FillGaps : Load
+        /** Fetch the first missing run `[fromMillis, toMillis)`. */
+        data class Fetch(val fromMillis: Long, val toMillis: Long) : Load
     }
 
     /**
-     * Chooses the load needed so [periods] describe the tariff's rates up to
-     * [endMillis].
-     *
-     * @param expectedSlotCount half-hour slots in the window.
+     * @param cachedSlotStarts starts of the cached slots (order irrelevant;
+     *   duplicates ignored).
      */
     fun plan(
-        periods: List<Period>,
+        cachedSlotStarts: List<Long>,
         startMillis: Long,
         endMillis: Long,
-        expectedSlotCount: Int,
-        slotMillis: Long = TariffScheduleResolver.SLOT_MILLIS
+        slotMillis: Long = SlotGrid.SLOT_MILLIS
     ): Load {
-        if (expectedSlotCount <= 0) return Load.None
-        if (periods.isEmpty()) return Load.Fetch(startMillis)
-        // Only rows that begin inside the window describe its shape; the row
-        // covering the window start (returned by the overlap read) prices its
-        // first slot and must not flip an Agile series into "multi-period".
-        val inWindow = periods.filter { it.start >= startMillis && it.start < endMillis }
-        return if (isSlotBySlotSeries(inWindow, slotMillis)) {
-            if (inWindow.map { it.start }.distinct().size >= expectedSlotCount) Load.None
-            else Load.FillGaps
-        } else {
-            multiPeriodLoad(periods, startMillis, endMillis)
-        }
-    }
+        val first = SlotGrid.ceilToGrid(startMillis, slotMillis)
+        if (first >= endMillis) return Load.None
 
-    /** True when every row is one slot long — an Agile-style series. */
-    fun isSlotBySlotSeries(
-        periods: List<Period>,
-        slotMillis: Long = TariffScheduleResolver.SLOT_MILLIS
-    ): Boolean = periods.isNotEmpty() && periods.all { it.end - it.start <= slotMillis }
+        val cached = cachedSlotStarts
+            .asSequence()
+            .filter { it >= first && it < endMillis }
+            .toHashSet()
+        if (cached.isEmpty()) return Load.Fetch(first, endMillis)
 
-    private fun multiPeriodLoad(
-        periods: List<Period>,
-        startMillis: Long,
-        endMillis: Long
-    ): Load {
-        val sorted = periods.sortedBy { it.start }
-        // A gap before the first published period is allowed: nothing has been
-        // published there (the tariff had not started), and those slots stay
-        // unpriced rather than borrowing a neighbouring period.
-        var cursor = maxOf(startMillis, sorted.first().start)
-        for (period in sorted) {
-            if (period.end <= cursor) continue          // fully overlapped / duplicate
-            if (period.start > cursor) return Load.Fetch(cursor) // interior hole or tail
-            cursor = period.end
-            if (cursor >= endMillis) return Load.None
+        // Allow a gap before the first published slot; start checking at the
+        // earliest slot that exists.
+        var slot = maxOf(first, cached.minOrNull()!!)
+        while (slot < endMillis) {
+            if (slot !in cached) {
+                var runEnd = slot + slotMillis
+                while (runEnd < endMillis && runEnd !in cached) {
+                    runEnd += slotMillis
+                }
+                return Load.Fetch(slot, minOf(runEnd, endMillis))
+            }
+            slot += slotMillis
         }
-        return Load.Fetch(cursor)
+        return Load.None
     }
 }

@@ -39,6 +39,18 @@ class TariffCodesTest {
     fun `parses multi-register tariffs`() {
         val parsed = TariffCodes.parse("E-2R-VAR-22-11-01-L")
         assertEquals("VAR-22-11-01", parsed?.productCode)
+        assertEquals(2, parsed?.registerCount)
+        assertTrue(parsed!!.isDualRegister)
+        assertTrue(TariffCodes.isDualRegister("E-2R-VAR-22-11-01-A"))
+    }
+
+    @Test
+    fun `single register tariffs are not dual register`() {
+        val parsed = TariffCodes.parse("E-1R-AGILE-24-10-01-L")
+        assertEquals(1, parsed?.registerCount)
+        assertFalse(parsed!!.isDualRegister)
+        assertFalse(TariffCodes.isDualRegister("E-1R-AGILE-24-10-01-L"))
+        assertFalse(TariffCodes.isDualRegister("not-a-tariff"))
     }
 
     @Test

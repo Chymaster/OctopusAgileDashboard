@@ -10,7 +10,6 @@ import com.chymaster.octopusagiledashboard.domain.model.DateRangeSelection
 import com.chymaster.octopusagiledashboard.domain.model.HalfHourPoint
 import com.chymaster.octopusagiledashboard.domain.model.TariffComparison
 import com.chymaster.octopusagiledashboard.domain.model.TimeRangePreset
-import com.chymaster.octopusagiledashboard.domain.tariff.SlotRateSelector
 import com.chymaster.octopusagiledashboard.domain.tariff.TariffCostCalculator
 import com.chymaster.octopusagiledashboard.domain.tariff.TariffScheduleResolver
 import kotlinx.coroutines.async
@@ -122,9 +121,11 @@ class GetTariffComparisonUseCase @Inject constructor(
                     )
                 }
 
-                // Current side is slot-normalised across the tariff history.
+                // Current side is slot-normalised across the tariff history;
+                // the selected side is already converted to canonical slots by
+                // the repository's ingestion layer.
                 val currentBySlot = currentPrices.associate { it.validFrom.toEpochMilli() to it.priceIncVat }
-                val selectedBySlot = SlotRateSelector.buildSlotPriceMap(selectedRates, start, end)
+                val selectedBySlot = selectedRates.associate { it.validFrom.toEpochMilli() to it.priceIncVat }
 
                 var usageCurrent = 0.0
                 var usageSelected = 0.0

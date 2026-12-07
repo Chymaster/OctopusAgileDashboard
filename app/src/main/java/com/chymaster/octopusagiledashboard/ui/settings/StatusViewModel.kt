@@ -2,8 +2,8 @@ package com.chymaster.octopusagiledashboard.ui.settings
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.chymaster.octopusagiledashboard.data.local.dao.AgilePriceDao
 import com.chymaster.octopusagiledashboard.data.local.dao.ConsumptionDao
+import com.chymaster.octopusagiledashboard.data.local.dao.SlotPriceDao
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -33,7 +33,7 @@ data class StatusUiState(
 @HiltViewModel
 class StatusViewModel @Inject constructor(
     private val consumptionDao: ConsumptionDao,
-    private val agilePriceDao: AgilePriceDao
+    private val slotPriceDao: SlotPriceDao
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(StatusUiState())
@@ -51,9 +51,9 @@ class StatusViewModel @Inject constructor(
                 val consumptionEarliest = consumptionDao.earliestTimestamp()
                 val consumptionLatest = consumptionDao.latestTimestamp()
 
-                val priceCount = agilePriceDao.totalCount()
-                val priceEarliest = agilePriceDao.earliestTimestamp()
-                val priceLatest = agilePriceDao.latestTimestamp()
+                val priceCount = slotPriceDao.totalCount()
+                val priceEarliest = slotPriceDao.earliestTimestamp()
+                val priceLatest = slotPriceDao.latestTimestamp()
 
                 _uiState.value = StatusUiState(
                     consumption = ConsumptionStatus(consumptionCount, consumptionEarliest, consumptionLatest),

@@ -26,6 +26,34 @@ object OctopusMigrations {
         }
     }
 
+    /**
+     * v3 → v4: unit rates move from raw intervals (`agile_prices`) to
+     * canonical half-hour slots (`slot_prices`). Price rows are derived cache
+     * and are refetched on demand, so the old table is dropped rather than
+     * converted. Consumption (the user's only offline usage history) and
+     * standing charges are untouched.
+     */
+    val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS `slot_prices` (
+                    `slotStart` INTEGER NOT NULL,
+                    `priceExcVat` REAL NOT NULL,
+                    `priceIncVat` REAL NOT NULL,
+                    `tariffCode` TEXT NOT NULL,
+                    PRIMARY KEY(`slotStart`, `tariffCode`)
+                )
+                """.trimIndent()
+            )
+            db.execSQL(
+                "CREATE INDEX IF NOT EXISTS `index_slot_prices_tariffCode_slotStart` " +
+                    "ON `slot_prices` (`tariffCode`, `slotStart`)"
+            )
+            db.execSQL("DROP TABLE IF EXISTS `agile_prices`")
+        }
+    }
+
     private fun rebuildWithCompositeKey(
         db: SupportSQLiteDatabase,
         table: String,
