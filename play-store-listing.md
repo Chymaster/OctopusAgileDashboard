@@ -60,8 +60,6 @@ Plan ahead with a full price schedule up to 2 days in the future. Prices are gro
 
 ## What's new
 
-• Prices for every tariff type now line up on the same half-hourly grid — Cosy, fixed-rate, Flexible, Go and Tracker schedules are expanded correctly instead of showing one rate across the day
-• Octopus Go and Tracker cheap and standard periods are priced at the right times
-• Economy 7 and four-rate EV tariffs now show a clear "not supported" message instead of failing silently
-• Faster, lighter refreshes: only missing price slots are downloaded, and large ranges no longer reload everything
+• Much smaller download and faster startup: the app is now optimised for your device, cutting the install size by roughly two-thirds
+• Reduced memory usage thanks to a leaner release build
 • Smaller internal clean-up and reliability fixes
