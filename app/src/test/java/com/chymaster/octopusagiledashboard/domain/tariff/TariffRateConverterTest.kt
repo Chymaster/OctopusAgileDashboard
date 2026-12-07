@@ -83,6 +83,27 @@ class TariffRateConverterTest {
     }
 
     @Test
+    fun `octopus go blocks expand to a full day with the cheap band`() {
+        // Real GO-VAR-22-10-14 shape: cheap 00:30–05:30, standard otherwise,
+        // with the overnight block continuing across midnight.
+        val go = "E-1R-GO-VAR-22-10-14-L"
+        val rates = listOf(
+            rate(base - 18 * hour - 30 * 60_000L, base + 30 * 60_000L, 34.6974, go),
+            rate(base + 30 * 60_000L, base + 5 * hour + 30 * 60_000L, 9.4, go),
+            rate(base + 5 * hour + 30 * 60_000L, base + day + 30 * 60_000L, 34.6974, go)
+        )
+        val slots = convert(rates, base, base + day, productCode = "GO-VAR-22-10-14")
+
+        assertEquals(48, slots.size)
+        assertEquals(34.6974, slots.first().priceIncVat, 0.001) // 00:00 comes from the prior block
+        val cheap = slots.filter { it.priceIncVat == 9.4 }
+        assertEquals(10, cheap.size) // 00:30 through 05:00 starts
+        assertEquals(base + 30 * 60_000L, cheap.first().validFrom.toEpochMilli())
+        assertEquals(base + 5 * hour, cheap.last().validFrom.toEpochMilli())
+        assertEquals(34.6974, slots.last().priceIncVat, 0.001)
+    }
+
+    @Test
     fun `an open ended block is clipped to the window end`() {
         val slots = convert(listOf(rate(base - 30 * day, toMillis = null)), base, base + 8 * slot)
         assertEquals(8, slots.size)

@@ -135,6 +135,14 @@ each day uses the charge of the tariff active at that day's 00:00
 
 ## Not covered
 
-Economy 7 / `2R` two-register tariffs: codes are parsed generically, but only
-`standard-unit-rates` is queried, so such a tariff is priced with its standard
-rate. This matches the previous behaviour.
+Economy 7 / `2R` two-register tariffs. The public API does **not** serve
+`standard-unit-rates` for these tariffs (it returns HTTP 400); it publishes
+`day-unit-rates` and `night-unit-rates` instead, as open-ended rates with no
+register-switching window. Without that window the app cannot assign the two
+rates to half-hour slots, so a dual-register tariff is detected and reported
+as unsupported ("Economy 7 (dual-register) tariffs are not supported yet")
+rather than mispriced or shown as a generic server error.
+
+Octopus Go is supported: it publishes its cheap and standard periods through
+`standard-unit-rates`, and the block converter expands them to a full day of
+half-hour slots.

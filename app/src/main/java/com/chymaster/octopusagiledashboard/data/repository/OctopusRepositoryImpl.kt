@@ -883,6 +883,17 @@ class OctopusRepositoryImpl @Inject constructor(
         start: Instant,
         end: Instant
     ): Result<Unit> {
+        // Economy 7 / dual-register tariffs have no standard-unit-rates
+        // endpoint (it returns HTTP 400); they publish day and night rates
+        // separately and the register-switching window is not exposed by the
+        // public API, so they cannot be priced slot by slot yet.
+        if (TariffCodes.isDualRegister(tariffCode)) {
+            return Result.failure(
+                ApiError.NoDataError(
+                    "Economy 7 (dual-register) tariffs are not supported yet"
+                )
+            )
+        }
         return try {
             val intervals = PaymentMethodPreference.keepPreferred(
                 fetchPublicAgilePrices(productCode, tariffCode, start, end),
